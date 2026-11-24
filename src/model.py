@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint
 from src.layers import TransformerBlock, RMSNorm
 
 
@@ -55,6 +56,20 @@ class RecursiveSudokuTransformer(nn.Module):
             + self.box_emb(self.boxes)
         )
 
+    def _step_fn(
+        self,
+        x_in: torch.Tensor,
+        y_in: torch.Tensor,
+        z_in: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Single weight-tied recursive reasoning step."""
+        h = x_in + y_in + z_in
+        for block in self.reasoning_core:
+            h = block(h)
+        z_out = h
+        y_out = y_in + z_out
+        return y_out, z_out
+
     def forward(
         self,
         board: torch.Tensor,
@@ -85,21 +100,18 @@ class RecursiveSudokuTransformer(nn.Module):
         for step in range(num_steps):
             # During training, occasionally perturb y so the model learns error recovery
             if self.training and corrupt_prob > 0.0 and step > 0:
-                noise_mask = (torch.rand(board.shape, device=board.device) < corrupt_prob).unsqueeze(-1)
+                noise_mask = (
+                    torch.rand(board.shape, device=board.device) < corrupt_prob
+                ).unsqueeze(-1)
                 random_digits = torch.randint(1, 10, board.shape, device=board.device)
                 corrupted_emb = self.digit_emb(random_digits) + spatial
                 y = torch.where(noise_mask, corrupted_emb, y)
 
-            # Combine fixed clues + current board guess + scratchpad memory
-            h = x_clues + y + z
-
-            # Run through the shared Transformer blocks
-            for block in self.reasoning_core:
-                h = block(h)
-
-            # Update scratchpad and refine working board
-            z = h
-            y = y + z
+            # Use activation checkpointing during training to slash VRAM usage
+            if self.training:
+                y, z = checkpoint(self._step_fn, x_clues, y, z, use_reentrant=False)
+            else:
+                y, z = self._step_fn(x_clues, y, z)
 
             # Project current working board to digit logits [B, 81, 9]
             logits = self.to_logits(self.final_norm(y))

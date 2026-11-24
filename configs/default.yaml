@@ -1,0 +1,21 @@
+model:
+  d_model: 128
+  n_heads: 4
+  n_layers: 2
+  steps: 16
+  mlp_ratio: 4
+
+data:
+  train_samples: 200000
+  val_samples: 2048
+  batch_size: 128
+  num_workers: 0
+  augment: false
+training:
+  epochs: 40
+  lr: 1.5e-3
+  weight_decay: 0.01
+  grad_clip: 1.0
+  corrupt_prob: 0.05        # Injects 5% state noise mid-loop for error recovery
+  eval_every: 1
+  checkpoint_dir: "checkpoints"
