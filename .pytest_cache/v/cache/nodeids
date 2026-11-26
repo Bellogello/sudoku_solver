@@ -1,0 +1,5 @@
+[
+  "tests/test_shapes_and_rules.py::test_rule_checker",
+  "tests/test_shapes_and_rules.py::test_single_puzzle_overfit",
+  "tests/test_shapes_and_rules.py::test_symmetry_augmentation_preserves_validity"
+]
