@@ -2,13 +2,14 @@ import time
 import torch
 from torch.utils.data import DataLoader
 
-from src.model import RecursiveSudokuTransformer
-from src.dataset import SudokuExtremeDataset
-from src.evaluate import evaluate_model, is_valid_sudoku
-from src.search import solve_with_hypothesis_pinning
+from src.core.model import RecursiveSudokuTransformer
+from src.training.dataset import SudokuExtremeDataset
+from src.core.evaluate import evaluate_model, is_valid_sudoku
+from src.core.search import solve_with_hypothesis_pinning
 
 
 def main() -> None:
+    # Evaluate recursion depth scaling and hypothesis-pinning search on the test split
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ckpt = torch.load("checkpoints/best_model.pt", map_location=device, weights_only=True)
     cfg = ckpt["config"]["model"]

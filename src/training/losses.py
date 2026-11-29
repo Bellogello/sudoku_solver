@@ -1,12 +1,12 @@
 import torch
 import torch.nn.functional as F
-from src.techniques import TECHNIQUE_TO_ID
+from src.core.techniques import TECHNIQUE_TO_ID
 
 _IDX = torch.arange(81)
 _R, _C = _IDX // 9, _IDX % 9
 _B = (_R // 3) * 3 + (_C // 3)
 
-# [27, 81] binary incidence matrix for all 9 rows, 9 cols, 9 boxes
+# [27, 81] incidence matrix for 9 rows, 9 cols, 9 boxes
 _HOUSES = torch.zeros(27, 81, dtype=torch.float32)
 for i in range(9):
     _HOUSES[i, _R == i] = 1.0
@@ -20,32 +20,26 @@ def infer_technique_targets_gpu(
     cands: torch.Tensor,
     targets: torch.Tensor,
 ) -> torch.Tensor:
-    """
-    Fast vectorized technique target generator [B, 81] for supervising the
-    technique attribution head without CPU bottlenecks.
-    """
     B = boards.shape[0]
     device = boards.device
-    houses = _HOUSES.to(device)  # [27, 81]
+    houses = _HOUSES.to(device)
 
-    # Default label for harder multi-step cells: X-Wing / Chain tier
+    # fallback label for cells that require non-single deductions
     tech_targets = torch.full(
         (B, 81), TECHNIQUE_TO_ID["XY-Wing"], dtype=torch.long, device=device
     )
 
-    # Gather true digit candidate count across houses: [B, 27, 9]
+    # candidate counts per (board, house, digit): [B, 27, 9]
     house_cand_counts = torch.einsum("hi,bid->bhd", houses, cands)
 
-    # Box hidden single (Crosshatching): box (18..26) has count == 1 for true digit
-    box_counts = house_cand_counts[:, 18:27, :]  # [B, 9, 9]
+    box_counts = house_cand_counts[:, 18:27, :]
     box_idx = _B.to(device).unsqueeze(0).expand(B, 81)
     cell_box_count = torch.gather(
         box_counts, 1, box_idx.unsqueeze(-1).expand(B, 81, 9)
     )
     true_box_count = torch.gather(cell_box_count, 2, targets.unsqueeze(-1)).squeeze(-1)
 
-    # Row/Col hidden single: row or col (0..17) has count == 1 for true digit
-    line_counts = house_cand_counts[:, :18, :]  # [B, 18, 9]
+    line_counts = house_cand_counts[:, :18, :]
     row_idx = _R.to(device).unsqueeze(0).expand(B, 81)
     col_idx = (_C + 9).to(device).unsqueeze(0).expand(B, 81)
     true_row_count = torch.gather(
@@ -59,10 +53,9 @@ def infer_technique_targets_gpu(
         targets.unsqueeze(-1),
     ).squeeze(-1)
 
-    # Naked Single: cell has only 1 candidate left
-    cand_per_cell = cands.sum(dim=-1)  # [B, 81]
+    cand_per_cell = cands.sum(dim=-1)
 
-    # Assign from hardest -> easiest so easiest matching rule wins
+    # overwrite hardest -> easiest so the simplest matching rule wins
     is_hidden_line = (true_row_count == 1) | (true_col_count == 1)
     tech_targets = torch.where(
         is_hidden_line,
@@ -80,7 +73,7 @@ def infer_technique_targets_gpu(
         tech_targets,
     )
 
-    # Ignore already-given clues in loss (-100)
+    # mask out given clues from technique loss
     tech_targets = torch.where(boards > 0, torch.tensor(-100, device=device), tech_targets)
     return tech_targets
 
@@ -92,9 +85,6 @@ def deep_supervision_loss(
     tech_targets: torch.Tensor,
     tech_weight: float = 0.25,
 ) -> torch.Tensor:
-    """
-    Step-weighted Deep Supervision for both digit prediction and technique attribution.
-    """
     num_steps = len(all_digit_logits)
     flat_targets = targets.view(-1)
     flat_tech = tech_targets.view(-1)
@@ -102,6 +92,7 @@ def deep_supervision_loss(
     total_loss = 0.0
     weight_sum = 0.0
 
+    # weight later recurrent steps linearly higher (1/T .. T/T)
     for step_idx, (d_logits, t_logits) in enumerate(
         zip(all_digit_logits, all_tech_logits), start=1
     ):

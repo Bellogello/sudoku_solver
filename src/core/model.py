@@ -1,8 +1,8 @@
 import torch
 import torch.nn as nn
 from torch.utils.checkpoint import checkpoint
-from src.layers import TransformerBlock, RMSNorm
-from src.techniques import NUM_TECHNIQUES
+from src.core.layers import TransformerBlock, RMSNorm
+from src.core.techniques import NUM_TECHNIQUES
 
 
 class RecursiveSudokuTransformer(nn.Module):
@@ -29,6 +29,7 @@ class RecursiveSudokuTransformer(nn.Module):
         cols = idx % 9
         boxes = (rows // 3) * 3 + (cols // 3)
 
+        # fixed grid coordinate tables, no need to store in checkpoints
         self.register_buffer("rows", rows.unsqueeze(0), persistent=False)
         self.register_buffer("cols", cols.unsqueeze(0), persistent=False)
         self.register_buffer("boxes", boxes.unsqueeze(0), persistent=False)
@@ -73,6 +74,7 @@ class RecursiveSudokuTransformer(nn.Module):
         if cand_mask is not None:
             x_clues = x_clues + self.cand_proj(cand_mask.float())
 
+        # y = current board belief, z = scratchpad carried between steps
         y = x_clues.clone()
         z = torch.zeros_like(x_clues)
 
@@ -80,6 +82,7 @@ class RecursiveSudokuTransformer(nn.Module):
         all_tech_logits: list[torch.Tensor] = []
 
         for step in range(num_steps):
+            # randomly corrupt a few cells mid-loop so the model learns to recover
             if self.training and corrupt_prob > 0.0 and step > 0:
                 noise_mask = (
                     torch.rand(board.shape, device=board.device) < corrupt_prob
@@ -88,6 +91,7 @@ class RecursiveSudokuTransformer(nn.Module):
                 corrupted = self.digit_emb(random_digits) + spatial
                 y = torch.where(noise_mask, corrupted, y)
 
+            # checkpoint each step so deep unrolls don't blow up VRAM
             if self.training:
                 y, z = checkpoint(self._step_fn, x_clues, y, z, use_reentrant=False)
             else:

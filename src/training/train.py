@@ -4,14 +4,14 @@ import torch
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 
-from src.dataset import (
+from src.training.dataset import (
     SudokuExtremeDataset,
     augment_batch_gpu,
     compute_candidates_gpu,
 )
-from src.model import RecursiveSudokuTransformer
-from src.losses import deep_supervision_loss, infer_technique_targets_gpu
-from src.evaluate import evaluate_model
+from src.core.model import RecursiveSudokuTransformer
+from src.training.losses import deep_supervision_loss, infer_technique_targets_gpu
+from src.core.evaluate import evaluate_model
 
 
 def train(cfg: dict) -> None:
@@ -22,7 +22,6 @@ def train(cfg: dict) -> None:
     data_cfg = cfg["data"]
     train_cfg = cfg["training"]
 
-    # 1. Load datasets (GPU handles symmetry augmentation per batch)
     train_ds = SudokuExtremeDataset(
         split="train",
         max_samples=data_cfg.get("train_samples"),
@@ -49,7 +48,6 @@ def train(cfg: dict) -> None:
         pin_memory=(device.type == "cuda"),
     )
 
-    # 2. Initialize Model
     model = RecursiveSudokuTransformer(
         d_model=model_cfg["d_model"],
         n_heads=model_cfg["n_heads"],
@@ -61,7 +59,6 @@ def train(cfg: dict) -> None:
     param_count = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print(f"Model Parameters: {param_count:,} | Train Boards: {len(train_ds):,} | Val Boards: {len(val_ds):,}")
 
-    # 3. Optimizer, Scheduler, and Mixed Precision
     optimizer = torch.optim.AdamW(
         model.parameters(),
         lr=float(train_cfg["lr"]),
@@ -75,6 +72,7 @@ def train(cfg: dict) -> None:
         optimizer, T_max=max(1, total_steps), eta_min=1e-5
     )
 
+    # prefer bf16 where supported; fp16 needs GradScaler
     use_amp = device.type == "cuda"
     amp_dtype = (
         torch.bfloat16
@@ -87,7 +85,6 @@ def train(cfg: dict) -> None:
     os.makedirs(ckpt_dir, exist_ok=True)
     best_solve_rate = -1.0
 
-    # 4. Training Loop
     for epoch in range(1, epochs + 1):
         model.train()
         t0 = time.perf_counter()
@@ -98,7 +95,7 @@ def train(cfg: dict) -> None:
             puzzles = puzzles.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
 
-            # Vectorized GPU symmetry augmentation + candidate mask + technique labels
+            # augment per batch on GPU so each epoch gets fresh symmetries
             puzzles, targets = augment_batch_gpu(puzzles, targets)
             cands = compute_candidates_gpu(puzzles)
             tech_targets = infer_technique_targets_gpu(puzzles, cands, targets)
@@ -136,7 +133,6 @@ def train(cfg: dict) -> None:
         avg_loss = running_loss / max(1, len(train_loader))
         dt = time.perf_counter() - t0
 
-        # 5. Validation & Checkpointing
         if epoch % int(train_cfg.get("eval_every", 1)) == 0:
             metrics = evaluate_model(model, val_loader, device)
             solve_rate = metrics["solve_rate"]

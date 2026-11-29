@@ -9,13 +9,13 @@ data:
   train_samples: 200000
   val_samples: 2048
   batch_size: 128
-  num_workers: 0
+  num_workers: 0            # keep 0 on Windows
   augment: false
 training:
   epochs: 40
   lr: 1.5e-3
   weight_decay: 0.01
   grad_clip: 1.0
-  corrupt_prob: 0.05        # Injects 5% state noise mid-loop for error recovery
+  corrupt_prob: 0.05        # noise injected into state y mid-loop to train self-correction
   eval_every: 1
   checkpoint_dir: "checkpoints"

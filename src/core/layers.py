@@ -27,6 +27,7 @@ class QKNormAttention(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         B, N, D = x.shape
         qkv = self.qkv(x).view(B, N, 3, self.n_heads, self.head_dim).permute(2, 0, 3, 1, 4)
+        # QK-norm keeps attention logits bounded over deep recurrent unrolls
         q, k, v = self.q_norm(qkv[0]), self.k_norm(qkv[1]), qkv[2]
         out = F.scaled_dot_product_attention(q, k, v)
         return self.out_proj(out.transpose(1, 2).contiguous().view(B, N, D))
@@ -35,8 +36,9 @@ class QKNormAttention(nn.Module):
 class SwiGLU(nn.Module):
     def __init__(self, d_model: int, mlp_ratio: int = 4):
         super().__init__()
+        # standard 2/3 SwiGLU width, rounded to a multiple of 32 for tensor cores
         hidden = int(d_model * mlp_ratio * 2 / 3)
-        hidden = ((hidden + 31) // 32) * 32  # 704 when d_model=256, mlp_ratio=4
+        hidden = ((hidden + 31) // 32) * 32
         self.w_gate = nn.Linear(d_model, hidden, bias=False)
         self.w_val = nn.Linear(d_model, hidden, bias=False)
         self.w_out = nn.Linear(hidden, d_model, bias=False)

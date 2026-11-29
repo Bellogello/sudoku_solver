@@ -1,5 +1,5 @@
 import torch
-from src.model import RecursiveSudokuTransformer
+from src.core.model import RecursiveSudokuTransformer
 
 
 def main() -> None:
@@ -18,7 +18,7 @@ def main() -> None:
 
     dummy_board = torch.zeros(1, 81, dtype=torch.long)
 
-    # Export returning all intermediate step logits stacked as [1, Steps, 81, 9]
+    # wrap model so ONNX gets one stacked tensor instead of Python lists
     class ExportWrapper(torch.nn.Module):
         def __init__(self, core: RecursiveSudokuTransformer):
             super().__init__()

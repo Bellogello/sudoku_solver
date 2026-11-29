@@ -1,6 +1,6 @@
 import argparse
 import yaml
-from src.train import train
+from src.training.trainer import train
 
 
 def main() -> None:
